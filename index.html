@@ -1,0 +1,190 @@
+<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1.0'>
+<title>Weekly Grocery</title><link rel='manifest' href='manifest.json'>
+<meta name='theme-color' content='#0ea5e9'>
+<style>
+body{font-family:Segoe UI,Arial,sans-serif;margin:0;background:#f5f9fc;color:#334155}
+h1{text-align:center;color:#0284c7;margin:10px}
+.topbar{display:flex;gap:8px;justify-content:center;align-items:center;margin:8px}
+.search{width:70%;padding:8px;border:1px solid #cbd5e1;border-radius:8px}
+.btn{background:#0ea5e9;color:#fff;border:0;border-radius:8px;padding:8px 12px;cursor:pointer}
+.tab-buttons{display:flex;background:#0284c7}
+.tab-buttons button{flex:1;padding:10px;border:0;background:#0284c7;color:#fff;cursor:pointer}
+.tab-buttons .active{background:#0369a1}
+.tab-content{display:none;padding:10px}
+.tab-content.active{display:block}
+.store{background:#0284c7;color:#fff;margin:6px 0;padding:8px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+.cat-actions span{margin-left:8px;cursor:pointer}
+.items{padding-left:12px;display:none}
+.row{display:flex;align-items:center;gap:8px;margin:4px 0}
+.row .qty{margin-left:auto;min-width:72px;max-width:120px;padding:4px;border:1px solid #cbd5e1;border-radius:6px}
+.row .price{width:90px;padding:4px;border:1px solid #cbd5e1;border-radius:6px}
+.row .del{margin-left:6px;cursor:pointer}
+.add-wrap{display:flex;gap:6px;margin:6px 0}
+.notes{width:95%;height:90px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:8px}
+.footer{margin:12px 0;text-align:center}
+.footer .btn{margin:4px}
+.badge{display:inline-block;background:#e2e8f0;color:#334155;border-radius:999px;padding:2px 8px;margin-left:6px;font-size:12px}
+small.muted{color:#64748b}
+.hidden{display:none}
+</style></head><body>
+<h1>🛒 Weekly Grocery (v8)</h1>
+<div class='topbar'>
+  <input class='search' id='search' placeholder='🔍 Search items...' oninput='searchItems()'>
+  <button class='btn' onclick='startVoice()'>🎤 Voice</button>
+  <button class='btn' onclick='toggleContinuous()'>🔁 Voice Loop</button>
+</div>
+<div style='text-align:center'><small class='muted'>Tip: “Add milk 2 litres to Coles”. Use Chrome on Android for voice.</small></div>
+<div class='tab-buttons'>
+  <button class='active' onclick="tab(event,'coles')">🏬 Coles</button>
+  <button onclick="tab(event,'indian')">🇮🇳 Indian</button>
+  <button onclick="tab(event,'list')">✅ My List</button>
+  <button onclick="tab(event,'tools')">⚙️ Tools</button>
+</div>
+<div id='coles' class='tab-content active'></div>
+<div id='reset-coles' class='footer'><button class='btn' onclick="resetStore('coles')">♻️ Reset Coles</button></div>
+<div id='indian' class='tab-content'></div>
+<div id='reset-indian' class='footer hidden'><button class='btn' onclick="resetStore('indian')">♻️ Reset Indian</button></div>
+<div id='list' class='tab-content'>
+  <h3>Selected Items</h3><div id='sel' style='min-height:24px'><small class='muted'>No items selected.</small></div>
+  <h3>Spend</h3>
+  <div>Coles: <b id='t-coles'>$0.00</b> &nbsp; Indian: <b id='t-indian'>$0.00</b> &nbsp; Total: <b id='t-all'>$0.00</b></div>
+  <div class='footer'>
+    <button class='btn' onclick='clearList()'>🗑️ Clear My List</button>
+    <button class='btn' onclick='share()'>📤 WhatsApp</button>
+    <button class='btn' onclick='exportCSV()'>📄 CSV</button>
+    <button class='btn' onclick='exportGoogle()'>📊 Sheets</button>
+  </div>
+  <h3>📝 Notes</h3><textarea id='notes' class='notes' placeholder='Notes (shared in WhatsApp & CSV)'></textarea>
+</div>
+<div id='tools' class='tab-content'>
+  <h3>⏱️ Weekly Auto-Reset</h3>
+  <label><input type='checkbox' id='autoReset'> Enable Sunday 9:00 AM reset (on app open)</label>
+  <span id='resetStatus' class='badge'>Not set</span>
+  <div><small class='muted'>Resets selections + quantities + prices only. Keeps your items & categories.</small></div>
+</div>
+<script>
+const def={
+ "coles-veggies":["Tomato","Onion","Potato","Spinach","Carrot"],
+ "coles-dairy":["Milk","Butter","Cheese","Eggs","Yogurt"],
+ "indian-spices":["Turmeric","Chilli Powder","Cumin","Mustard Seeds","Garam Masala"],
+ "indian-essentials":["Basmati Rice","Toor Dal","Chana Dal","Wheat Atta","Tamarind"]
+};
+let g=JSON.parse(localStorage.g||"{}"); if(Object.keys(g).length===0){g=def;}
+let s=JSON.parse(localStorage.s||"[]");
+let q=JSON.parse(localStorage.q||"{}");
+let p=JSON.parse(localStorage.p||"{}");
+let storeOf=JSON.parse(localStorage.storeOf||"{}");
+let cont = localStorage.voiceLoop==='1';
+let lastResetISO=localStorage.lastResetISO||null;
+let autoReset=JSON.parse(localStorage.autoReset||'false');
+document.getElementById('autoReset').checked=autoReset;
+document.getElementById('resetStatus').textContent=autoReset?'Enabled':'Not set';
+document.getElementById('notes').value=localStorage.notes||'';
+
+function renderStore(store){
+  const box=document.getElementById(store); box.innerHTML='';
+  Object.keys(g).filter(k=>k.startsWith(store)).forEach(cat=>{
+    const title=cat.replace(store+'-','').replace(/-/g,' ');
+    const h=document.createElement('div'); h.className='store';
+    const left=document.createElement('span'); left.textContent=title;
+    const actions=document.createElement('span'); actions.className='cat-actions';
+    const edit=document.createElement('span'); edit.textContent='✎'; edit.title='Edit'; edit.onclick=(ev)=>{ev.stopPropagation(); editCat(cat);};
+    const del=document.createElement('span'); del.textContent='🗑️'; del.title='Delete'; del.onclick=(ev)=>{ev.stopPropagation(); delCat(cat);};
+    actions.appendChild(edit); actions.appendChild(del); h.appendChild(left); h.appendChild(actions);
+    h.onclick=()=>toggle(cat); box.appendChild(h);
+    const div=document.createElement('div'); div.id=cat; div.className='items'; div.style.display='none';
+    (g[cat]||[]).forEach(item=>{
+      storeOf[item]=store;
+      const row=document.createElement('div'); row.className='row';
+      row.innerHTML=`<input type="checkbox" ${s.includes(item)?'checked':''} data-i="${item}" onchange="onSelect(this)">
+        <span>${item}</span>
+        <input class="qty" placeholder="Qty" value="${q[item]||''}" onchange="setQ('${item}',this.value)">
+        <input class="price" type="number" min="0" step="0.01" placeholder="$" value="${p[item]||''}" onchange="setP('${item}',this.value)">
+        <span class="del" title="Delete item" onclick="delItem('${cat}','${item}')">🗑️</span>`;
+      div.appendChild(row);
+    });
+    const add=document.createElement('div'); add.className='add-wrap';
+    add.innerHTML=`<input id="a-${cat}" placeholder="Add new item...">
+                   <button class="btn" onclick="addItem('${cat}')">Add</button>`;
+    div.appendChild(add); box.appendChild(div);
+  });
+  const catWrap=document.createElement('div'); catWrap.className='add-wrap';
+  catWrap.innerHTML=`<input id="nc-${store}" placeholder="Add new category...">
+                     <button class="btn" onclick="addCat('${store}')">Add Category</button>`;
+  box.appendChild(catWrap);
+  persist();
+}
+function renderAll(){ renderStore('coles'); renderStore('indian'); renderSel(); updateTotals(); }
+function toggle(id){ const el=document.getElementById(id); el.style.display = el.style.display==='block'?'none':'block'; }
+function onSelect(el){ const it=el.dataset.i; if(el.checked && !s.includes(it)) s.push(it); if(!el.checked) s=s.filter(x=>x!==it); persist(); renderSel(); updateTotals(); }
+function setQ(it,v){ q[it]=v; persist(); renderSel(); }
+function setP(it,v){ p[it]=v?parseFloat(v):''; persist(); updateTotals(); }
+function addItem(cat){ const inp=document.getElementById('a-'+cat); const val=(inp.value||'').trim(); if(!val) return; g[cat]=g[cat]||[]; g[cat].push(val); storeOf[val]=cat.startsWith('coles')?'coles':'indian'; inp.value=''; persist(); renderStore(cat.split('-')[0]); }
+function addCat(store){ const inp=document.getElementById('nc-'+store); const name=(inp.value||'').trim(); if(!name) return; const key=store+'-'+name.toLowerCase().replace(/\s+/g,'-'); if(g[key]){alert('Category exists');return;} g[key]=[]; inp.value=''; persist(); renderStore(store); }
+function editCat(cat){ const store=cat.split('-')[0]; const current=cat.replace(store+'-','').replace(/-/g,' '); const newTitle=prompt('Rename category:', current); if(!newTitle||!newTitle.trim()) return; const newKey=store+'-'+newTitle.trim().toLowerCase().replace(/\s+/g,'-'); if(newKey===cat) return; if(g[newKey]){alert('Category exists');return;} g[newKey]=g[cat]; delete g[cat]; persist(); renderStore(store); }
+function delCat(cat){ if(!confirm('Delete this category and ALL its items?')) return; const store=cat.split('-')[0]; (g[cat]||[]).forEach(item=>{ s=s.filter(x=>x!==item); delete q[item]; delete p[item]; delete storeOf[item]; }); delete g[cat]; persist(); renderStore(store); renderSel(); updateTotals(); }
+function delItem(cat,item){ g[cat]=(g[cat]||[]).filter(x=>x!==item); s=s.filter(x=>x!==item); delete q[item]; delete p[item]; delete storeOf[item]; persist(); renderStore(cat.split('-')[0]); renderSel(); updateTotals(); }
+function renderSel(){
+  const box=document.getElementById('sel'); 
+  box.innerHTML='';
+  if(s.length===0){ 
+    box.innerHTML="<small class='muted'>No items selected.</small>"; 
+    return; 
+  }
+
+  const colesItems = s.filter(it => (storeOf[it]||'coles')==='coles');
+  const indianItems = s.filter(it => (storeOf[it]||'coles')==='indian');
+
+  if(colesItems.length){
+    box.innerHTML += "<b>🏬 Coles</b><br>";
+    colesItems.forEach(item=>{
+      const qv = q[item]?` - ${q[item]}`:"";
+      const pv = (p[item]!=='' && p[item]!=null)?` ($${parseFloat(p[item]).toFixed(2)})`:"";
+      box.innerHTML += `${item}${qv}${pv}<br>`;
+    });
+    box.innerHTML += "<hr style='margin:6px 0;border-top:1px dashed #94a3b8;'>";
+  }
+
+  if(indianItems.length){
+    box.innerHTML += "<b>🇮🇳 Indian Store</b><br>";
+    indianItems.forEach(item=>{
+      const qv = q[item]?` - ${q[item]}`:"";
+      const pv = (p[item]!=='' && p[item]!=null)?` ($${parseFloat(p[item]).toFixed(2)})`:"";
+      box.innerHTML += `${item}${qv}${pv}<br>`;
+    });
+  }
+}
+function updateTotals(){ let coles=0,indian=0; s.forEach(item=>{ const v=parseFloat(p[item]||0); if(!isNaN(v)){ if((storeOf[item]||'coles')==='indian') indian+=v; else coles+=v; } }); document.getElementById('t-coles').textContent='$'+coles.toFixed(2); document.getElementById('t-indian').textContent='$'+indian.toFixed(2); document.getElementById('t-all').textContent='$'+(coles+indian).toFixed(2); }
+function share(){ let msg='🛒 Grocery List:\n'; if(s.length){ msg+=s.map(i=> i+(q[i]?' - '+q[i]:'')).join('\n'); } const notes=(document.getElementById('notes').value||'').trim(); if(notes) msg+='\n\n📝 Notes:\n'+notes; window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank'); }
+function exportCSV(){ let rows=[['Item','Quantity','Price','Store']]; s.forEach(i=>rows.push([i,q[i]||'',(p[i]!==''&&p[i]!=null)?p[i]:'',storeOf[i]||''])); const notes=(document.getElementById('notes').value||'').replace(/\n/g,' '); if(notes) rows.push(['Notes',notes,'','']); const csv=rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n'); const blob=new Blob([csv],{type:'text/csv'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='grocery_list.csv'; a.click(); }
+function resetStore(store){ if(!confirm('Reset selections & quantities for '+(store==='coles'?'Coles':'Indian')+'?')) return; Object.keys(g).filter(k=>k.startsWith(store)).forEach(cat=>{ (g[cat]||[]).forEach(item=>{ s=s.filter(x=>x!==item); delete q[item]; delete p[item]; }); }); persist(); renderAll(); }
+function clearList(){ if(!confirm('Clear all selected items?')) return; s=[]; persist(); renderSel(); updateTotals(); }
+function persist(){ localStorage.g=JSON.stringify(g); localStorage.s=JSON.stringify(s); localStorage.q=JSON.stringify(q); localStorage.p=JSON.stringify(p); localStorage.storeOf=JSON.stringify(storeOf); localStorage.notes=document.getElementById('notes').value||''; }
+function tab(e,id){ document.querySelectorAll('.tab-content').forEach(x=>x.classList.remove('active')); document.getElementById(id).classList.add('active'); document.querySelectorAll('.tab-buttons button').forEach(b=>b.classList.remove('active')); e.target.classList.add('active'); document.getElementById('reset-coles').classList.toggle('hidden', id!=='coles'); document.getElementById('reset-indian').classList.toggle('hidden', id!=='indian'); if(id==='list') updateTotals(); }
+function searchItems(){ const qv=(document.getElementById('search').value||'').toLowerCase(); document.querySelectorAll('.items .row').forEach(r=>{ const t=r.textContent.toLowerCase(); r.style.display=qv? (t.includes(qv)? 'flex':'none') : 'flex'; }); }
+function beep(){ new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAABCxAgAEABAAZGF0YQQAAAABAQ==').play(); }
+function toggleContinuous(){ cont=!cont; localStorage.voiceLoop=cont?'1':'0'; alert('Continuous voice: '+(cont?'ON':'OFF')); }
+function startVoice(){ const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR){ alert('Speech recognition not supported. Use Chrome on Android.'); return; } beep(); const rec=new SR(); rec.lang='en-AU'; rec.interimResults=false; rec.maxAlternatives=1; rec.onresult=(e)=>{ beep(); let text=e.results[0][0].transcript.trim(); handleVoice(text); if(cont){ setTimeout(startVoice,400); } }; rec.onerror=()=>{ if(cont){ setTimeout(startVoice,800); } }; rec.start(); }
+function handleVoice(text){ const t=text.toLowerCase(); const m=t.match(/add\s+(.+?)(?:\s+(\d[^\s]*.*?))?(?:\s+to\s+(coles|indian))?$/); let item=null, qtyText='', store=activeStore(); if(m){ item=m[1]; qtyText=(m[2]||'').trim(); store=m[3]||store; } if(!item){ item=t.replace(/^add\s+/,''); } item=item.replace(/\s+/g,' ').trim(); if(!item) return; const catKey=firstCategoryKey(store); if(!catKey){ alert('No category in '+store); return; } g[catKey]=g[catKey]||[]; if(!g[catKey].includes(item)) g[catKey].push(item); if(qtyText) q[item]=qtyText; storeOf[item]=store; persist(); renderStore(store); if(!s.includes(item)) s.push(item); persist(); renderSel(); updateTotals(); }
+function activeStore(){ return document.getElementById('coles').classList.contains('active') ? 'coles' : (document.getElementById('indian').classList.contains('active') ? 'indian' : 'coles'); }
+function firstCategoryKey(store){ const keys=Object.keys(g).filter(k=>k.startsWith(store)); return keys.length?keys[0]:null; }
+function checkWeeklyReset(){ if(!autoReset) return; const now=new Date(); const last = lastResetISO ? new Date(lastResetISO) : null; if(now.getDay()===0 && (now.getHours()>9 || (now.getHours()==9 && now.getMinutes()>=0))){ const yearWeek = (d)=>{ const a=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())); const day=(a.getUTCDay()+6)%7; a.setUTCDate(a.getUTCDate()-day+3); const firstThu=new Date(Date.UTC(a.getUTCFullYear(),0,4)); return a.getUTCFullYear()+'-W'+(1+Math.floor((a-firstThu)/604800000)); }; const currW=yearWeek(now); const lastW = last?yearWeek(last):null; if(currW!==lastW){ Object.keys(g).forEach(cat=>{ (g[cat]||[]).forEach(item=>{ s=s.filter(x=>x!==item); delete q[item]; delete p[item]; }); }); persist(); lastResetISO=now.toISOString(); localStorage.lastResetISO=lastResetISO; alert('Weekly auto-reset done.'); renderAll(); } } }
+document.getElementById('autoReset').addEventListener('change', (e)=>{ autoReset = e.target.checked; localStorage.autoReset=JSON.stringify(autoReset); document.getElementById('resetStatus').textContent=autoReset?'Enabled':'Not set'; });
+renderAll(); checkWeeklyReset();
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
+
+function exportGoogle(){
+  const rows=[["Store","Item","Qty","Price"]];
+  s.forEach(i=>rows.push([(storeOf[i]||"coles"),i,q[i]||"",p[i]||""]));
+  const notes=(document.getElementById('notes').value||'').trim();
+  if(notes) rows.push(["Notes",notes,"",""]);
+  const csv=rows.map(r=>r.join(",")).join("\n");
+  const blob=new Blob([csv],{type:"text/csv"});
+  const url=URL.createObjectURL(blob);
+  window.open("https://docs.google.com/spreadsheets/u/0/create?usp=sheets_home");
+  setTimeout(()=>{window.open(url);},700);
+}
+
+</script>
+</body></html>
